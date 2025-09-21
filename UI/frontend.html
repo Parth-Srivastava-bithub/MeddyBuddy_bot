@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Control UI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #000;
+            color: #fff;
+        }
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1a1a1a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4a4a4a;
+            border-radius: 4px;
+        }
+        .mono-font {
+            font-family: 'Courier New', Courier, monospace;
+        }
+        .btn {
+            display: block;
+            width: 100%;
+            text-align: left;
+            padding: 10px;
+            margin-bottom: 8px;
+            border: 1px solid #444;
+            background-color: #222;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .btn:hover {
+            background-color: #333;
+        }
+        .btn-deep {
+             background-color: #1a202c;
+             border-color: #2d3748;
+        }
+         .btn-deep:hover {
+            background-color: #2d3748;
+         }
+        .btn-clear {
+            background-color: #4a0404;
+            border-color: #9b2c2c;
+        }
+        .btn-clear:hover {
+            background-color: #c53030;
+        }
+    </style>
+</head>
+<body class="font-sans">
+
+    <div class="flex h-screen">
+        <!-- Sidebar -->
+        <aside class="w-64 bg-[#111] p-4 flex flex-col justify-between border-r border-gray-700">
+            <div>
+                <h1 class="text-xl font-bold mb-4">AI Control Panel</h1>
+                
+                <div class="mb-4">
+                    <label for="character" class="block text-sm mb-1 text-gray-300">Character Persona</label>
+                    <input type="text" id="character" value="Supportive Friend" class="w-full bg-gray-900 border border-gray-600 rounded p-2 text-white focus:outline-none focus:ring-1 focus:ring-gray-500">
+                </div>
+
+                <div>
+                    <h2 class="text-lg font-semibold mb-2 text-gray-200">Actions</h2>
+                    <button data-endpoint="/anxiety" class="api-btn btn">Anxiety Buddy</button>
+                    <button data-endpoint="/vent" class="api-btn btn">Vent Listener</button>
+                    <button data-endpoint="/deepanxiety" class="api-btn btn btn-deep">Deep Anxiety Analysis</button>
+                    <button data-endpoint="/deepanxietyvent" class="api-btn btn btn-deep">Deep Vent Analysis</button>
+                </div>
+            </div>
+            
+            <div>
+                 <button id="clear-data-btn" class="btn btn-clear">Clear All Data</button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="flex-1 flex flex-col h-screen">
+            <div id="status-area" class="p-4 border-b border-gray-700 hidden bg-gray-900">
+                <!-- Status messages will be shown here -->
+            </div>
+            <div id="conversation-log" class="flex-1 p-4 overflow-y-auto">
+                <div class="p-3 bg-gray-900 border border-gray-700 rounded-md">
+                    <p class="text-gray-300">Welcome. Type your message, select a persona, and choose an action.</p>
+                </div>
+            </div>
+
+            <div class="p-4 border-t border-gray-700 bg-black">
+                <div class="flex items-center bg-gray-900 border border-gray-700 rounded-md">
+                    <textarea id="user-input" class="flex-1 bg-transparent text-white p-2 focus:outline-none resize-none" rows="2" placeholder="Type your message..."></textarea>
+                    <button id="send-btn-placeholder" class="bg-gray-700 text-gray-400 font-bold py-2 px-4 rounded-md cursor-not-allowed m-2">Send</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const conversationLog = document.getElementById('conversation-log');
+        const statusArea = document.getElementById('status-area');
+        const userInput = document.getElementById('user-input');
+        const characterInput = document.getElementById('character');
+        const apiButtons = document.querySelectorAll('.api-btn');
+        const clearDataBtn = document.getElementById('clear-data-btn');
+
+        const BASE_URL = 'http://127.0.0.1:8000';
+
+        // --- Event Listeners ---
+        apiButtons.forEach(button => {
+            button.addEventListener('click', handleApiCall);
+        });
+        clearDataBtn.addEventListener('click', handleClearData);
+        
+        // --- Core Functions ---
+        async function handleApiCall(event) {
+            const endpoint = event.target.dataset.endpoint;
+            const message = userInput.value.trim();
+            const character = characterInput.value.trim();
+
+            if (!message || !character) {
+                appendMessage('error', 'Please enter a message and character persona.');
+                return;
+            }
+
+            const key = endpoint.includes('vent') ? 'vent' : 'query';
+            const payload = { [key]: message, character: character };
+
+            appendMessage('user', message);
+            showLoadingIndicator();
+            
+            try {
+                const response = await fetchAPI(endpoint, payload);
+                removeLoadingIndicator();
+                appendMessage('bot', response.reply, response.json_emotions);
+            } catch (error) {
+                removeLoadingIndicator();
+                appendMessage('error', `API Error: ${error.message}`);
+            }
+
+            userInput.value = '';
+            statusArea.classList.add('hidden');
+        }
+
+        async function handleClearData() {
+            showLoadingIndicator('Clearing data...');
+            try {
+                const response = await fetchAPI('/clear_all_data', {}, 'POST');
+                removeLoadingIndicator();
+                conversationLog.innerHTML = ''; // Clear frontend chat
+                displayStatusMessage(response);
+            } catch (error) {
+                removeLoadingIndicator();
+                displayStatusMessage({ status: 'error', message: `Failed to clear data: ${error.message}`});
+            }
+        }
+
+        async function fetchAPI(endpoint, body, method = 'POST') {
+            const url = `${BASE_URL}${endpoint}`;
+            const options = {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            };
+
+            const response = await fetch(url, options);
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ detail: 'Server is unreachable or returned a non-JSON error.' }));
+                throw new Error(errorData.detail || `HTTP Error: ${response.status}`);
+            }
+            return response.json();
+        }
+
+        // --- UI Update Functions ---
+        function appendMessage(sender, text, jsonEmotions = null) {
+            const messageWrapper = document.createElement('div');
+            messageWrapper.className = `mb-4 flex ${sender === 'user' ? 'justify-end' : 'justify-start'}`;
+            
+            let messageContent = '';
+            if (sender === 'user') {
+                messageContent = `<div class="bg-gray-700 rounded-lg p-3 max-w-xl"><p>${text}</p></div>`;
+            } else if (sender === 'bot') {
+                 messageContent = `
+                    <div class="bg-gray-800 rounded-lg p-3 max-w-xl">
+                        <p>${text.replace(/\n/g, '<br>')}</p>
+                        ${jsonEmotions ? `
+                            <div class="mt-3 pt-3 border-t border-gray-600">
+                                <h4 class="font-semibold text-sm text-gray-300">Analysis:</h4>
+                                <pre class="bg-black/50 p-2 mt-1 rounded text-xs text-gray-300 whitespace-pre-wrap mono-font">${formatJson(jsonEmotions)}</pre>
+                            </div>` : ''
+                        }
+                    </div>`;
+            } else { // Error
+                messageContent = `<div class="bg-red-900/80 rounded-lg p-3 max-w-xl"><p><b>Error:</b> ${text}</p></div>`;
+            }
+            messageWrapper.innerHTML = messageContent;
+            conversationLog.appendChild(messageWrapper);
+            scrollToBottom();
+        }
+
+        function showLoadingIndicator(text = 'Thinking...') {
+            const loadingEl = document.createElement('div');
+            loadingEl.id = 'loading-indicator';
+            loadingEl.className = 'mb-4 flex justify-start';
+            loadingEl.innerHTML = `<div class="bg-gray-800 text-gray-400 rounded-lg p-3 animate-pulse">${text}</div>`;
+            conversationLog.appendChild(loadingEl);
+            scrollToBottom();
+        }
+
+        function removeLoadingIndicator() {
+            const loadingEl = document.getElementById('loading-indicator');
+            if (loadingEl) loadingEl.remove();
+        }
+        
+        function displayStatusMessage(data) {
+            if (!data || !data.message) {
+                statusArea.innerHTML = `<p class="text-red-400">Received an unexpected response from the server.</p>`;
+            } else {
+                 const messageColor = data.status === 'success' ? 'text-green-400' : 'text-red-400';
+                 statusArea.innerHTML = `<p class="font-bold ${messageColor}">${data.message}</p>`;
+            }
+            statusArea.classList.remove('hidden');
+        }
+
+        function formatJson(jsonString) {
+             try {
+                return JSON.stringify(JSON.parse(jsonString), null, 2);
+            } catch (e) {
+                return jsonString.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            }
+        }
+        
+        function scrollToBottom() {
+            conversationLog.scrollTop = conversationLog.scrollHeight;
+        }
+    </script>
+</body>
+</html>
+
